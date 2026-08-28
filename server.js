@@ -24,6 +24,7 @@ db.exec(`
     contact    TEXT    NOT NULL,
     note       TEXT,
     gender     TEXT    NOT NULL DEFAULT 'x',
+    paid       INTEGER NOT NULL DEFAULT 0,
     created_at TEXT    NOT NULL DEFAULT (datetime('now'))
   );
   CREATE TABLE IF NOT EXISTS settings (
@@ -32,6 +33,7 @@ db.exec(`
   );
 `);
 try { db.exec("ALTER TABLE registrations ADD COLUMN gender TEXT NOT NULL DEFAULT 'x'"); } catch (e) {}
+try { db.exec('ALTER TABLE registrations ADD COLUMN paid INTEGER NOT NULL DEFAULT 0'); } catch (e) {}
 
 /* Statements are prepared per call on purpose: Node 22.14's built-in SQLite can
    finalize a long-lived statement behind your back. These queries touch a
@@ -196,8 +198,9 @@ app.get('/api/admin/overview', admin, (_req, res) => {
   res.json({
     settings: publicConfig(),
     maxSeats: MAX_SEATS,
-    guests: all('SELECT seat_id AS seatId, name, contact, note, gender, ' +
+    guests: all('SELECT seat_id AS seatId, name, contact, note, gender, paid, ' +
                 'created_at AS registeredAt FROM registrations ORDER BY seat_id')
+             .map(g => Object.assign({}, g, { paid: !!g.paid }))
   });
 });
 
@@ -246,6 +249,17 @@ app.post('/api/admin/seats/:id', admin, (req, res) => {
   res.json({ seatId, name, gender });
 });
 
+/* whether the registration fee has been paid at the institute office.
+   Host-only: there is no guest route that can write this. */
+app.put('/api/admin/seats/:id/paid', admin, (req, res) => {
+  const seatId = Number(req.params.id);
+  if (!Number.isInteger(seatId)) return res.status(400).json({ error: 'Which seat?' });
+  const paid = req.body?.paid ? 1 : 0;
+  if (!run('UPDATE registrations SET paid = ? WHERE seat_id = ?', paid, seatId).changes)
+    return res.status(404).json({ error: 'Nobody is in that seat.' });
+  res.json({ seatId, paid: !!paid });
+});
+
 app.delete('/api/admin/seats/:id', admin, (req, res) =>
   res.json({ freed: run('DELETE FROM registrations WHERE seat_id = ?', Number(req.params.id)).changes }));
 
@@ -260,11 +274,12 @@ app.post('/api/admin/password', admin, (req, res) => {
 });
 
 app.get('/api/export', admin, (_req, res) => {
-  const rows = all('SELECT seat_id, name, contact, note, gender, created_at FROM registrations ORDER BY seat_id');
+  const rows = all('SELECT seat_id, name, contact, note, gender, paid, created_at FROM registrations ORDER BY seat_id');
   const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = ['seat,name,contact,note,guest,registered_at']
+  const csv = ['seat,name,contact,note,guest,fee_paid,registered_at']
     .concat(rows.map(r => [r.seat_id, r.name, r.contact, r.note,
       { m: 'man', f: 'woman', x: 'unspecified' }[r.gender] || 'unspecified',
+      r.paid ? 'paid' : 'not paid',
       r.created_at].map(esc).join(',')))
     .join('\n');
   res.type('text/csv').attachment('guests.csv').send(csv);

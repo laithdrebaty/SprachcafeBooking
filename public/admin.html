@@ -61,6 +61,13 @@
   .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:baseline}
   .m{background:#2E7DC0}.f{background:#E0709B}.x{background:#4E9A45}
   .empty{color:var(--mute);padding:14px 0;font-size:13px}
+  .pill{
+    font-size:11.5px;letter-spacing:.05em;padding:4px 11px;border-radius:11px;
+    border:1px solid;background:transparent;white-space:nowrap;
+  }
+  .pill.yes{background:rgba(110,122,75,.16);color:#41502A;border-color:rgba(110,122,75,.5);font-weight:600}
+  .pill.no{color:var(--mute);border-color:rgba(42,38,32,.25)}
+  .pill:hover:not([disabled]){box-shadow:inset 0 0 0 20px rgba(42,38,32,.045)}
 
   .counts{display:flex;gap:26px;margin-bottom:16px}
   .counts div span{display:block;font-family:Georgia,serif;font-size:26px;color:var(--shade);line-height:1.1}
@@ -118,6 +125,7 @@
     <div class="counts">
       <div><span id="cTaken">0</span><small>taken</small></div>
       <div><span id="cFree">0</span><small>still open</small></div>
+      <div><span id="cPaid">0</span><small>fees paid</small></div>
       <div><span id="cAll">0</span><small>seats total</small></div>
     </div>
     <h2>The invitation</h2>
@@ -134,10 +142,10 @@
 
   <div class="card">
     <h2>Guests</h2>
-    <p class="hint">Freeing a seat removes that guest and opens the seat again straight away.</p>
+    <p class="hint">Click a fee pill to mark it paid or unpaid — only you can change it, guests never see it. Freeing a seat removes that guest and opens the seat again straight away.</p>
     <table>
       <thead><tr>
-        <th>Seat</th><th>Name</th><th>Contact</th><th class="note">Note</th><th>Registered</th><th></th>
+        <th>Seat</th><th>Name</th><th>Fee</th><th>Contact</th><th class="note">Note</th><th>Registered</th><th></th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
@@ -242,6 +250,7 @@ async function load() {
   $('aSeat').max = s.seatCount;
 
   $('cTaken').textContent = data.guests.length;
+  $('cPaid').textContent = data.guests.filter(g => g.paid).length;
   $('cFree').textContent = Math.max(0, s.seatCount - data.guests.length);
   $('cAll').textContent = s.seatCount;
 
@@ -251,15 +260,31 @@ async function load() {
         <tr>
           <td class="seat">${g.seatId}</td>
           <td><span class="dot ${g.gender}" title="${label[g.gender] || ''}"></span>${esc(g.name)}</td>
+          <td><button class="pill ${g.paid ? 'yes' : 'no'}" data-paid="${g.seatId}"
+                      data-next="${g.paid ? '0' : '1'}"
+                      title="${g.paid ? 'Paid — click to undo' : 'Not paid yet — click once the fee is settled'}"
+              >${g.paid ? 'Paid' : 'Unpaid'}</button></td>
           <td>${esc(g.contact)}</td>
           <td class="note">${esc(g.note || '')}</td>
           <td class="note">${esc((g.registeredAt || '').replace('T', ' ').slice(0, 16))}</td>
           <td class="act"><button class="danger" data-free="${g.seatId}">Free seat</button></td>
         </tr>`).join('')
-    : '<tr><td colspan="6" class="empty">Nobody has taken a seat yet.</td></tr>';
+    : '<tr><td colspan="7" class="empty">Nobody has taken a seat yet.</td></tr>';
 }
 
 $('rows').addEventListener('click', async e => {
+  const pill = e.target.closest('button[data-paid]');
+  if (pill) {
+    const seat = pill.dataset.paid, next = pill.dataset.next === '1';
+    pill.disabled = true;
+    try {
+      await api('PUT', `/api/admin/seats/${seat}/paid`, { paid: next });
+      say(next ? `Seat ${seat}: fee marked paid.` : `Seat ${seat}: back to unpaid.`, true);
+      await load();
+    } catch (err) { say(err.message); pill.disabled = false; }
+    return;
+  }
+
   const btn = e.target.closest('button[data-free]');
   if (!btn) return;
   const seat = btn.dataset.free;
