@@ -451,9 +451,8 @@ scene.add(new THREE.AmbientLight(0xa9b7c4, .25));
 const YARD = { w: 10.4, d: 8.6, wallH: 3.3 };
 
 function box(w, h, d, mat) { return new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); }
-function place(m, x, y, z) { m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; scene.add(m); return m; }
 
-let frontWall = null;
+const WALLS = [];        // each one fades once the camera is outside it
 function buildCourtyard() {
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(YARD.w + 1.2, YARD.d + 3), MAT.floor);
   floor.rotation.x = -Math.PI / 2;
@@ -462,38 +461,65 @@ function buildCourtyard() {
   scene.add(floor);
 
   const hw = YARD.w / 2, hd = YARD.d / 2, H = YARD.wallH;
-  place(box(YARD.w + .6, H, .32, MAT.wall), 0, H / 2, -hd - .16);          // back
-  place(box(.32, H, YARD.d + .3, MAT.wall), -hw - .16, H / 2, 0);          // left
-  place(box(.32, H, YARD.d + .3, MAT.wall),  hw + .16, H / 2, 0);          // right
-  frontWall = new THREE.Group();                                          // front wall
-  const fMat = MAT.wall.clone(); fMat.transparent = true;
-  const fw = box(YARD.w + .6, 1.95, .3, fMat);
-  fw.position.set(0, .97, hd + .3); fw.castShadow = true; fw.receiveShadow = true;
-  frontWall.add(fw);
-  const fCope = new THREE.MeshStandardMaterial({ color: 0xd7cdb4, roughness: .9, transparent: true });
-  const fc = box(YARD.w + .7, .1, .44, fCope);
-  fc.position.set(0, 2.0, hd + .3); frontWall.add(fc);
-  frontWall.userData.mats = [fMat, fCope];
-  scene.add(frontWall);
 
-  // coping stones
-  const cope = new THREE.MeshStandardMaterial({ color: 0xd7cdb4, roughness: .9 });
-  place(box(YARD.w + .7, .1, .44, cope), 0, H + .05, -hd - .16);
-  place(box(.44, .1, YARD.d + .4, cope), -hw - .16, H + .05, 0);
-  place(box(.44, .1, YARD.d + .4, cope),  hw + .16, H + .05, 0);
+  /* Every wall is its own group carrying the direction it faces, so the render
+     loop can fade whichever one has come between the camera and the seats.
+     Anything mounted on a wall joins its group and fades with it. */
+  const stone = () => { const m = MAT.wall.clone(); m.transparent = true; return m; };
+  const cope  = () => new THREE.MeshStandardMaterial({ color: 0xd7cdb4, roughness: .9, transparent: true });
+  const at = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; return m; };
 
-  buildTrellis(-hw + .17, -1.6, Math.PI / 2);   // left wall
-  buildTrellis( hw - .17,  1.2, -Math.PI / 2);  // right wall
+  function wall(nx, nz, px, pz, parts) {
+    const g = new THREE.Group();
+    parts.forEach(m => g.add(m));
+    g.userData.n = new THREE.Vector3(nx, 0, nz);   // points away from the courtyard
+    g.userData.p = new THREE.Vector3(px, 0, pz);   // any point on the wall
+    g.userData.mats = parts.map(m => m.material);
+    scene.add(g);
+    WALLS.push(g);
+    return g;
+  }
+
+  const backWall = wall(0, -1, 0, -hd - .16, [
+    at(box(YARD.w + .6, H, .32, stone()), 0, H / 2, -hd - .16),
+    at(box(YARD.w + .7, .1, .44, cope()), 0, H + .05, -hd - .16)
+  ]);
+  const leftWall = wall(-1, 0, -hw - .16, 0, [
+    at(box(.32, H, YARD.d + .3, stone()), -hw - .16, H / 2, 0),
+    at(box(.44, .1, YARD.d + .4, cope()), -hw - .16, H + .05, 0)
+  ]);
+  const rightWall = wall(1, 0, hw + .16, 0, [
+    at(box(.32, H, YARD.d + .3, stone()), hw + .16, H / 2, 0),
+    at(box(.44, .1, YARD.d + .4, cope()), hw + .16, H + .05, 0)
+  ]);
+  wall(0, 1, 0, hd + .3, [                                    // the one you look over
+    at(box(YARD.w + .6, 1.95, .3, stone()), 0, .97, hd + .3),
+    at(box(YARD.w + .7, .1, .44, cope()), 0, 2.0, hd + .3)
+  ]);
+
+  buildTrellis(-hw + .17, -1.6, Math.PI / 2, leftWall);
+  buildTrellis( hw - .17,  1.2, -Math.PI / 2, rightWall);
   buildPergola( 3.05, -2.65, 4.5, 2.7);           // wide run along the back wall
   buildPergola(-4.05, -2.25, 2.3, 4.1, .3, true); // narrow strip projecting out from it
-  buildLantern(-2.6, -hd + .02, 0);
-  buildLantern( 1.2, -hd + .02, 0);
-  buildLantern(hw - .02, 2.2, -Math.PI / 2);
+  buildLantern(-2.6, -hd + .02, 0, backWall);
+  buildLantern( 1.2, -hd + .02, 0, backWall);
+  buildLantern(hw - .02, 2.2, -Math.PI / 2, rightWall);
   buildPots();
 }
 
+/* A wall-mounted prop needs its own copies of its materials, or fading it
+   would drag down every other object sharing the same material. */
+function fadeWith(wall, g) {
+  g.traverse(o => {
+    if (!o.isMesh) return;
+    o.material = o.material.clone();
+    o.material.transparent = true;
+    wall.userData.mats.push(o.material);
+  });
+}
+
 /* pallet trellis with trailing plants (from photo 2) */
-function buildTrellis(x, z, rotY) {
+function buildTrellis(x, z, rotY, wall) {
   const g = new THREE.Group();
   g.position.set(x, 1.75, z); g.rotation.y = rotY;
   const W = 2.1, H = 1.35;
@@ -512,7 +538,8 @@ function buildTrellis(x, z, rotY) {
     bloom.scale.y = rand(.6, 1.4); g.add(bloom);
   }
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  scene.add(g);
+  (wall || scene).add(g);
+  if (wall) fadeWith(wall, g);
 }
 
 /* green corrugated canopy over the back-right corner (from photo 1) */
@@ -540,7 +567,7 @@ function buildPergola(cx, cz, W, D, inset, singlePost) {
 }
 
 /* wall lantern */
-function buildLantern(x, z, rotY) {
+function buildLantern(x, z, rotY, wall) {
   const g = new THREE.Group();
   g.position.set(x, 2.25, z); g.rotation.y = rotY;
   const arm = box(.06, .06, .26, MAT.iron); arm.position.z = .13; g.add(arm);
@@ -552,7 +579,8 @@ function buildLantern(x, z, rotY) {
   const bulb = new THREE.PointLight(0xffb95e, .55, 7, 2);
   bulb.position.set(0, -.05, .3); g.add(bulb);
   g.traverse(o => { if (o.isMesh) o.castShadow = true; });
-  scene.add(g);
+  (wall || scene).add(g);
+  if (wall) fadeWith(wall, g);
 }
 
 /* terracotta pots + wooden crate planters */
@@ -867,6 +895,28 @@ buildCourtyard();
 buildTree(2.15, -.15, 1.06);
 
 /* ------------------------------------------------------------- controls  */
+/* A wall between the camera and the courtyard is only in the way, so it fades
+   out as the camera crosses to its outside and returns as you come back round.
+   Seats behind it stay tappable either way — walls were never pickable. */
+const WALL_GHOST = .3;          // how much of a near wall is left standing
+const _cam = new THREE.Vector3();
+function fadeWalls() {
+  camera.getWorldPosition(_cam);
+  for (const w of WALLS) {
+    const d = (_cam.x - w.userData.p.x) * w.userData.n.x +
+              (_cam.z - w.userData.p.z) * w.userData.n.z;    // > 0 once outside
+    const t = Math.max(0, Math.min(1, -d / 1.8));
+    const o = WALL_GHOST + (1 - WALL_GHOST) * t;
+    w.userData.mats.forEach(m => {
+      m.opacity = o;
+      m.transparent = o < .999;
+      /* A see-through wall must not write depth, or it would punch holes in
+         whatever is behind it. */
+      m.depthWrite = o > .999;
+    });
+  }
+}
+
 /* A phone screen is narrow, so the courtyard has to sit closer to be legible. */
 const restingR = () => innerWidth < 520 ? 11 : innerWidth < 820 ? 12.2 : 13.5;
 const orbit = { target: new THREE.Vector3(0, 1.05, -.3), r: restingR(), theta: .42, phi: 1.17 };
@@ -1259,11 +1309,7 @@ function frame() {
     orbit.theta = .75 - .33 * e;
     applyCamera();
   }
-  if (frontWall) {
-    const o = Math.max(0, Math.min(1, (camera.position.y - 1.5) / 1.6));
-    frontWall.userData.mats.forEach(m => { m.opacity = .12 + .88 * o; });
-    frontWall.visible = o > .02;
-  }
+  fadeWalls();
   if (!dragging && Date.now() > flashUntil) setHover(pick());
   if (cueOn) pulseFreeSeats();
   renderer.render(scene, camera);
