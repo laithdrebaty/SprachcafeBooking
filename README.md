@@ -16,21 +16,33 @@ garden/
 │  ├─ GLTFLoader.js   reads the .glb (vendored, so there's no extra CDN to trust)
 │  └─ lego_figure.glb the minifigure model every guest is cloned from
 ├─ server.js           Express: serve the page, store registrations
-├─ db.js              picks a SQLite driver (built-in first, no compiler needed)
-├─ package.json
-└─ garden.db           SQLite, created on first run
+├─ db.js               the Postgres connection pool
+├─ api/index.js        entry point for serverless hosts (Vercel)
+├─ vercel.json         routes every request to the Express app
+├─ import-sqlite.js    one-shot import from an old garden.db
+└─ package.json
 ```
 
 ## Run it
 
 ```bash
-npm install        # or pnpm install — express is the only dependency
+npm install        # or pnpm install
+export DATABASE_URL=postgres://postgres:postgres@localhost:5432/garden
 npm start          # http://localhost:3000
 ```
 
-Needs **Node 22.13 or newer**, which has SQLite built into the runtime. Nothing here
+Needs **Node 22.13 or newer** and a **Postgres database** it can reach. Nothing here
 compiles, so there is no C++ toolchain to install and nothing that can fail to build on
 Windows. Check with `node -v`.
+
+The tables are created on first use, so an empty database is all you have to provide.
+State lives entirely in Postgres — registrations, event settings, and host sessions —
+which is what lets the same code run on a host that keeps no disk and no long-lived
+process between requests.
+
+Coming from the SQLite version? `node import-sqlite.js` copies an old `garden.db`
+across. It only reads that file, skips seats already taken in Postgres, and never
+copies the password hash.
 
 Open `public/index.html` directly in a browser and it still works — it just runs in
 **preview mode** with nothing saved, which is handy while you tune the scene.
@@ -67,48 +79,52 @@ http://localhost:3000/api/export?key=YOUR_ADMIN_KEY     → guests.csv
 DELETE /api/seats/12?key=YOUR_ADMIN_KEY                 → free up seat 12
 ```
 
-The CSV has seat, name, contact, note, guest (man / woman / unspecified) and timestamp. Double-booking is impossible —
+The CSV has seat, name, contact, note, guest (man / woman / unspecified), whether the
+fee is paid, and timestamp. Double-booking is impossible —
 `seat_id` is UNIQUE in the database, so if two people tap seat 12 at the same moment,
 the second one gets "someone just took that seat" and picks another. The page also
 re-checks every 12 seconds, so open seats disappear live while guests are browsing.
 
 ## If it won't start
 
-**"Could not locate the bindings file" / `better_sqlite3.node`** — that's an older copy of
-this project, which used the native `better-sqlite3` package. pnpm blocks packages from
-running their build step by default, so the package installs but its binary never gets
-compiled. You don't need it anymore: use this version, delete `node_modules`, and
-`npm install` again. If you're stuck on Node older than 22.13, `npm install better-sqlite3`
-(pnpm users then run `pnpm approve-builds`) and `db.js` will pick it up automatically.
+**"No database configured"** — `DATABASE_URL` isn't set. Locally that's your own
+Postgres; on a host it's whatever the database integration injected. `POSTGRES_URL`
+works too, since some providers use that name.
+
+**`ECONNREFUSED` / `password authentication failed`** — the connection string is wrong
+or Postgres isn't running. Check the host, port, user, and database name in
+`DATABASE_URL`; the database itself must already exist, though its tables need not.
 
 **"Cannot GET /"** — the server is running but can't find `index.html`. It looks in
 `public\index.html` first, then next to `server.js`. Put the file in either one and
 restart; the startup log prints which folder it ended up serving from.
 
-**"statement has been finalized" (ERR_INVALID_STATE)** — a Node 22.14 bug: its built-in
-SQLite can finalize a prepared statement while it's still in use. `server.js` prepares
-its statements per request rather than caching them, which sidesteps it. If you see this,
-you're running an older copy of `server.js`.
+**"The server does not support SSL connections"**, or the reverse, a complaint that SSL
+is required — hosted Postgres wants TLS and a local one usually doesn't. Add or drop
+`?sslmode=require` at the end of `DATABASE_URL`.
 
 **Guests appear as blocky figures instead of minifigures** — `lego_figure.glb` or
 `GLTFLoader.js` didn't load. Both must sit next to `index.html`. Open the browser console
 to see which one 404'd. The page deliberately keeps working either way.
 
-**"SQLite is an experimental feature"** — Node's own label on its SQLite module. `db.js`
-silences it. It doesn't affect your data.
-
 ## Hosting
 
-One caveat worth knowing before you get attached to Vercel: **Vercel's filesystem is
-ephemeral**, so a SQLite file written there disappears between invocations. Your
-registrations would silently vanish. Two ways around it:
+Because nothing is kept on disk or in memory, this runs both on a normal server and on a
+serverless host.
 
-- **Easiest:** deploy to a host with a real disk — Render, Railway, or Fly.io. `npm start`
-  as-is, mount a volume, point `DB_FILE` at it. Free tiers exist on all three. Set the
-  Node version to 22.13 or newer in the host's settings.
-- **Staying on Vercel:** keep the front end, swap SQLite for [Turso](https://turso.tech)
-  (libSQL, generous free tier, near-identical SQL). Only `db.js` and the four prepared
-  statements at the top of `server.js` change — everything else stays.
+**Vercel.** `api/index.js` and `vercel.json` are already here: every request is rewritten
+to the Express app. Add a Postgres integration from the Vercel Marketplace — Neon's free
+plan needs no card and dwarfs a 49-seat event — and Vercel injects the connection string
+into the project for you. Set `ADMIN_PASSWORD` in the project's environment variables
+before sharing the link.
+
+One thing to check first: Vercel's **Hobby plan is for non-commercial use only**, and
+they count a site built or run for a business as commercial. If this is for a paying
+institute, that reading points at the Pro plan.
+
+**A normal server** — Render, Railway, Fly.io. `npm start` as-is, no volume needed now
+that state lives in Postgres; point `DATABASE_URL` at the same Neon database. Set the
+Node version to 22.13 or newer in the host's settings.
 
 Either way, put the site behind HTTPS before sharing the link, since guests are typing
 their phone numbers into it.

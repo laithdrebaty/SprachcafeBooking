@@ -1,41 +1,65 @@
 /* ---------------------------------------------------------------------------
-   Database driver picker.
+   Postgres connection.
 
-   Node 22.13+ ships SQLite in the runtime itself, so there is nothing to
-   compile and nothing that can fail to build on Windows. If you are on an
-   older Node, this falls back to better-sqlite3 when it happens to be
-   installed. Same SQL either way.
+   Credentials are never written down here — they come from the environment, so
+   the password lives wherever your host keeps secrets. Two shapes are accepted,
+   because providers disagree about which they inject:
+
+     a single URL     DATABASE_URL / POSTGRES_URL / POSTGRES_URL_NON_POOLING
+     separate pieces  PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE
+                      (or the POSTGRES_* spelling of the same five)
+
+   Vercel sets these for you when you add a Postgres integration from the
+   Marketplace; locally, export one yourself.
+
+   One pool per process. On a serverless host every warm instance keeps its own
+   pool, so it is deliberately small — the provider's pooled connection string
+   ("-pooler" on Neon) does the real multiplexing.
    --------------------------------------------------------------------------- */
-module.exports = function openDatabase(file) {
-  // Node's SQLite is still marked experimental; the warning is noise, not a problem.
-  const warn = process.emitWarning;
-  process.emitWarning = (msg, ...rest) =>
-    (String(msg).includes('SQLite is an experimental feature') ? undefined : warn.call(process, msg, ...rest));
+const { Pool } = require('pg');
 
-  try {
-    const { DatabaseSync } = require('node:sqlite');
-    const db = new DatabaseSync(file);
-    db.exec('PRAGMA journal_mode = WAL');
-    return { db, driver: 'node:sqlite (built in)' };
-  } catch (e) { /* older Node — try the native package instead */ }
-
-  try {
-    const Database = require('better-sqlite3');
-    const db = new Database(file);
-    db.exec('PRAGMA journal_mode = WAL');
-    return { db, driver: 'better-sqlite3' };
-  } catch (e) {
-    console.error(`
-No SQLite available.
-
-  Your Node is ${process.version}. The easiest fix is to upgrade to Node 22.13
-  or newer, which has SQLite built in — then this project needs no native
-  build at all.
-
-  If you would rather stay on this version:
-      npm install better-sqlite3
-      (with pnpm: pnpm install better-sqlite3 && pnpm approve-builds)
-`);
-    process.exit(1);
-  }
+const pick = (...names) => {
+  for (const n of names) if (process.env[n]) return process.env[n];
+  return '';
 };
+
+const URL_VAR = pick('DATABASE_URL', 'POSTGRES_URL', 'POSTGRES_URL_NON_POOLING');
+const HOST_VAR = pick('PGHOST', 'POSTGRES_HOST');
+
+let config;
+if (URL_VAR) {
+  config = { connectionString: URL_VAR };
+} else if (HOST_VAR) {
+  config = {
+    host: HOST_VAR,
+    port: Number(pick('PGPORT', 'POSTGRES_PORT') || 5432),
+    user: pick('PGUSER', 'POSTGRES_USER'),
+    password: pick('PGPASSWORD', 'POSTGRES_PASSWORD'),
+    database: pick('PGDATABASE', 'POSTGRES_DATABASE')
+  };
+  /* Hosted Postgres wants TLS; a Postgres on your own machine usually has none.
+     PGSSLMODE=disable forces it off, anything else forces it on. */
+  const mode = pick('PGSSLMODE', 'POSTGRES_SSL').toLowerCase();
+  const local = /^(localhost|127\.0\.0\.1|::1)$/.test(HOST_VAR);
+  if (mode ? mode !== 'disable' : !local) config.ssl = true;
+} else {
+  throw new Error(
+    'No database configured. Set DATABASE_URL to a Postgres connection string.\n\n' +
+    '  On Vercel this is injected for you when you add a Postgres integration\n' +
+    "  from the Marketplace — Neon's free plan is far more than this needs.\n\n" +
+    '  Locally:\n' +
+    '      DATABASE_URL=postgres://user:password@localhost:5432/garden npm start\n\n' +
+    '  Separate PGHOST / PGUSER / PGPASSWORD / PGDATABASE variables work too.\n'
+  );
+}
+
+const pool = new Pool(Object.assign(config, {
+  max: Number(process.env.PG_POOL_MAX) || 3,
+  idleTimeoutMillis: 10000,
+  connectionTimeoutMillis: 10000
+}));
+
+/* A dropped idle connection must not take the process down with it. */
+pool.on('error', e => console.error('Postgres pool error:', e.message));
+
+module.exports = { pool, query: (text, params) => pool.query(text, params) };
