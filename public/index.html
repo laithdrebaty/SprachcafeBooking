@@ -64,6 +64,17 @@
   }
   .hint.gone{opacity:0}
 
+  /* ---- the one instruction that has to survive the hint fading ---- */
+  .cue{
+    margin:9px 0 0;font-size:12px;line-height:1.4;
+    color:var(--olive);font-weight:600;
+    display:flex;align-items:center;gap:7px;
+  }
+  .cue::before{
+    content:'';flex:none;width:11px;height:11px;border-radius:2px;
+    background:#8FA86A;box-shadow:0 0 0 3px rgba(143,168,106,.28);
+  }
+
   /* ---- guest ledger ---- */
   .ledger{
     position:absolute;top:18px;right:18px;width:212px;
@@ -172,7 +183,10 @@
     .plaque{max-width:calc(100vw - 100px)}
     .plaque h1{font-size:21px}
     .ledger{width:auto;top:auto;bottom:56px;right:12px;left:12px;max-height:36vh}
-    .hint{bottom:14px;font-size:11px}
+    .hint{
+      bottom:14px;font-size:11px;white-space:normal;text-align:center;
+      max-width:calc(100vw - 28px);line-height:1.5;
+    }
   }
   @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -185,6 +199,7 @@
     <h1 id="title">Garden Gathering</h1>
     <p class="meta"><b id="when">Friday, 7:00 PM</b><br><span id="where">The courtyard garden</span></p>
     <div class="tally"><span class="n" id="left">–</span><span class="t">seats still open</span></div>
+    <p class="cue" id="cue">Tap an empty seat to register</p>
   </div>
 
   <details class="ledger" id="ledger">
@@ -476,7 +491,6 @@ function buildCourtyard() {
   buildLantern( 1.2, -hd + .02, 0);
   buildLantern(hw - .02, 2.2, -Math.PI / 2);
   buildPots();
-  buildNeighbours();
 }
 
 /* pallet trellis with trailing plants (from photo 2) */
@@ -572,24 +586,12 @@ function buildPots() {
   }
   const dirt = box(.72, .06, .6, MAT.soil); dirt.position.y = .62; crate.add(dirt);
   crate.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  shrub(hw - .62, .62, -.6, .42, crate);
+  shrub(0, .62, 0, .42, crate);   // local to the crate, which is already out there
   g.add(crate);
   scene.add(g);
 }
 
 /* silhouettes beyond the wall so the sky isn't empty */
-function buildNeighbours() {
-  const g = new THREE.Group();
-  for (let i = 0; i < 9; i++) {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(rand(1.1, 2.2), 7, 6), LEAF[2]);
-    b.position.set(rand(-13, 13), rand(3.2, 5.2), -rand(7, 13));
-    b.scale.y = .7; g.add(b);
-  }
-  const wallFar = box(26, 4.4, .4, new THREE.MeshStandardMaterial({ color: 0xcdc3ab, roughness: 1 }));
-  wallFar.position.set(0, 2.2, -12.5); g.add(wallFar);
-  scene.add(g);
-}
-
 /* ----------------------------------------------------------------- tree  */
 function buildTree(x, z, s) {
   s = s || 1;
@@ -996,7 +998,9 @@ buildCourtyard();
 buildTree(2.15, -.15, 1.06);
 
 /* ------------------------------------------------------------- controls  */
-const orbit = { target: new THREE.Vector3(0, 1.05, -.3), r: 13.5, theta: .42, phi: 1.17 };
+/* A phone screen is narrow, so the courtyard has to sit closer to be legible. */
+const restingR = () => innerWidth < 520 ? 11 : innerWidth < 820 ? 12.2 : 13.5;
+const orbit = { target: new THREE.Vector3(0, 1.05, -.3), r: restingR(), theta: .42, phi: 1.17 };
 function applyCamera() {
   orbit.phi = Math.max(.5, Math.min(1.43, orbit.phi));
   orbit.theta = Math.max(-1.25, Math.min(1.25, orbit.theta));
@@ -1005,52 +1009,116 @@ function applyCamera() {
   camera.position.y = Math.max(.9, camera.position.y);
   camera.lookAt(orbit.target);
 }
+
+/* Rotating alone cannot reach the side benches on a narrow screen — the camera
+   swings around a fixed centre, so seats along the left and right walls stay
+   off the edge. Panning walks that centre along the ground instead. */
+const _right = new THREE.Vector3(), _fwd = new THREE.Vector3();
+function panBy(dxPx, dyPx) {
+  const perPixel = 2 * orbit.r * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
+  camera.getWorldDirection(_fwd);
+  _fwd.y = 0;
+  if (_fwd.lengthSq() < 1e-6) return;            // looking straight down
+  _fwd.normalize();
+  _right.crossVectors(_fwd, camera.up).normalize();
+  orbit.target.addScaledVector(_right, -dxPx * perPixel);
+  orbit.target.addScaledVector(_fwd,    dyPx * perPixel);
+  /* Stay inside the walls, so nobody can wander off and lose the courtyard. */
+  orbit.target.x = Math.max(-YARD.w / 2 + .5, Math.min(YARD.w / 2 - .5, orbit.target.x));
+  orbit.target.z = Math.max(-YARD.d / 2 + .5, Math.min(YARD.d / 2 - .5, orbit.target.z));
+  applyCamera();
+}
 applyCamera();
 
-let dragging = false, moved = 0, lastX = 0, lastY = 0, pinch = 0;
+/* A tap sends no move event first, so aiming has to happen on the touch
+   itself — otherwise picking reads wherever the pointer last hovered, which
+   on a phone is nowhere at all. */
+const TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+const TAP_SLOP = 44;                       // px of forgiveness — a fingertip, roughly
+const DRAG_SLOP = TOUCH ? 14 : 9;          // past this a gesture is a drag, not a tap
+
+let dragging = false, panning = false, moved = 0;
+let lastX = 0, lastY = 0, startX = 0, startY = 0, pinch = 0, panX = 0, panY = 0;
 const el = renderer.domElement;
 
-function down(x, y) { intro = 1; dragging = true; moved = 0; lastX = x; lastY = y; }
-function move(x, y) {
-  if (dragging) {
-    const dx = x - lastX, dy = y - lastY;
-    moved += Math.abs(dx) + Math.abs(dy);
-    orbit.theta -= dx * .005;
-    orbit.phi   -= dy * .005;
-    applyCamera();
-  }
-  lastX = x; lastY = y;
+function aim(x, y) {
   pointer.x = (x / innerWidth) * 2 - 1;
   pointer.y = -(y / innerHeight) * 2 + 1;
   pointerOn = true;
 }
-function up() { dragging = false; }
+function down(x, y) {
+  intro = 1; dragging = true; moved = 0;
+  lastX = startX = x; lastY = startY = y;
+  aim(x, y);
+}
+function move(x, y) {
+  if (dragging) {
+    const dx = x - lastX, dy = y - lastY;
+    moved = Math.hypot(x - startX, y - startY);   // straight-line, so a wobble stays a tap
+    if (panning) {
+      panBy(dx, dy);
+    } else {
+      orbit.theta -= dx * .005;
+      orbit.phi   -= dy * .005;
+      applyCamera();
+    }
+  }
+  lastX = x; lastY = y;
+  aim(x, y);
+}
+function up() { dragging = false; panning = false; }
 
-el.addEventListener('mousedown', e => down(e.clientX, e.clientY));
+el.addEventListener('mousedown', e => {
+  panning = e.button === 2 || e.shiftKey;   // right-drag or shift-drag moves the view
+  down(e.clientX, e.clientY);
+});
+el.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousemove', e => move(e.clientX, e.clientY));
 addEventListener('mouseup', up);
 el.addEventListener('mouseleave', () => { pointerOn = false; });
 el.addEventListener('wheel', e => { e.preventDefault(); orbit.r *= 1 + Math.sign(e.deltaY) * .09; applyCamera(); }, { passive: false });
 
+const spread = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+const midX = t => (t[0].clientX + t[1].clientX) / 2;
+const midY = t => (t[0].clientY + t[1].clientY) / 2;
+
 el.addEventListener('touchstart', e => {
   if (e.touches.length === 1) down(e.touches[0].clientX, e.touches[0].clientY);
-  else if (e.touches.length === 2) pinch = Math.hypot(
-    e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  else if (e.touches.length === 2) {
+    dragging = false;                      // a second finger ends the rotate
+    moved = Infinity;                      // and can never be mistaken for a tap
+    pinch = spread(e.touches);
+    panX = midX(e.touches); panY = midY(e.touches);
+  }
 }, { passive: true });
+
 el.addEventListener('touchmove', e => {
   if (e.touches.length === 1) move(e.touches[0].clientX, e.touches[0].clientY);
   else if (e.touches.length === 2) {
-    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    /* The same two fingers do both jobs: how far apart they are zooms, where
+       their midpoint goes pans. That is what the side benches need. */
+    const d = spread(e.touches);
     if (pinch) { orbit.r *= pinch / d; applyCamera(); }
     pinch = d;
+    const mx = midX(e.touches), my = midY(e.touches);
+    panBy(mx - panX, my - panY);
+    panX = mx; panY = my;
   }
 }, { passive: true });
-el.addEventListener('touchend', () => { pinch = 0; up(); }, { passive: true });
+el.addEventListener('touchend', () => {
+  pinch = 0; up();
+  if (TOUCH) pointerOn = false;            // nothing is hovering once the finger lifts
+}, { passive: true });
 
 addEventListener('resize', () => {
+  /* A hidden tab can fire this at zero width; dividing by it leaves every
+     projection NaN and the courtyard unusable until reload. */
+  if (!innerWidth || !innerHeight) return;
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
+  orbit.r = Math.min(orbit.r, restingR() + 4);   // keep it framed after a rotate
+  applyCamera();
 });
 
 /* --------------------------------------------------------- picking / UI  */
@@ -1063,6 +1131,29 @@ function pick() {
   ray.setFromCamera(pointer, camera);
   const hit = ray.intersectObjects(pickables, false)[0];
   return hit ? hit.object.userData.seat : null;
+}
+
+/* Seats land about 30px apart on a phone, well under a fingertip, so a tap
+   that lands between two counts for whichever is nearest. Measured against
+   the bench pad you can actually see — `pos` floats half a metre up, where a
+   sitter's head would be, which is not where anyone aims. */
+const _p = new THREE.Vector3();
+function nearestSeat(x, y, radius) {
+  let best = null, bestD = radius;
+  for (const s of seats) {
+    _p.copy(s.mesh.position).project(camera);
+    if (_p.z > 1) continue;                      // behind the camera
+    const d = Math.hypot((_p.x * .5 + .5) * innerWidth - x,
+                         (-_p.y * .5 + .5) * innerHeight - y);
+    if (d < bestD) { bestD = d; best = s; }
+  }
+  return best;
+}
+function pickAt(x, y) {
+  aim(x, y);
+  ray.setFromCamera(pointer, camera);
+  const hit = ray.intersectObjects(pickables, false)[0];
+  return hit ? hit.object.userData.seat : nearestSeat(x, y, TAP_SLOP);
 }
 
 function setHover(seat) {
@@ -1085,7 +1176,7 @@ function setHover(seat) {
     tip.style.top = (-p.y * .5 + .5) * innerHeight + 'px';
     tip.innerHTML = seat.taken
       ? `<small>Seat ${seat.id} · taken</small>${escapeHtml(seat.name)}`
-      : `<small>Seat ${seat.id}</small>Free — tap to take it`;
+      : `<small>Seat ${seat.id}</small>Free — ${TOUCH ? 'tap' : 'click'} to take it`;
     tip.classList.add('on');
   } else {
     el.style.cursor = 'grab';
@@ -1093,12 +1184,38 @@ function setHover(seat) {
   }
 }
 
-el.addEventListener('click', () => {
-  if (moved > 9) return;                    // that was a drag, not a click
-  const seat = pick();
-  if (!seat || seat.taken) return;
+el.addEventListener('click', e => {
+  if (moved > DRAG_SLOP) return;            // that was a drag, not a tap
+  const seat = pickAt(e.clientX, e.clientY);
+  if (!seat) return;
+  if (seat.taken) return showTaken(seat);   // no hover on a phone, so say who it is
   openForm(seat);
 });
+
+/* Hold the name tag up for a moment when someone taps an occupied seat. */
+let flashUntil = 0;
+function showTaken(seat) {
+  setHover(seat);
+  flashUntil = Date.now() + 1900;
+}
+
+/* Until the guest opens their first seat the free ones breathe gently, so it
+   is obvious what the page wants them to do. */
+let cueOn = true;
+function pulseFreeSeats() {
+  const k = .10 + .22 * (Math.sin(performance.now() * .0028) + 1) * .5;
+  for (const s of seats) {
+    if (s.taken || s === hovered) continue;
+    s.mat.emissive.setHex(0x4A6B2E);
+    s.mat.emissiveIntensity = k;
+  }
+}
+function stopCue() {
+  if (!cueOn) return;
+  cueOn = false;
+  seats.forEach(s => { if (!s.taken && s !== hovered) s.mat.emissive.setHex(0x000000); });
+  $('hint').classList.add('gone');
+}
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c =>
@@ -1107,6 +1224,7 @@ function escapeHtml(s) {
 
 /* ------------------------------------------------------------- the form  */
 function openForm(seat) {
+  stopCue();
   chosen = seat;
   $('seatLabel').textContent = 'Seat ' + seat.id;
   $('err').classList.remove('on');
@@ -1253,7 +1371,12 @@ async function refreshSeats() {
   LEGO = await loadLego();
   await refreshSeats();
 
-  setTimeout(() => $('hint').classList.add('gone'), 7000);
+  /* No timer: this is the one instruction the page depends on, so it stays
+     until the guest has actually opened a seat. */
+  $('hint').textContent = TOUCH
+    ? 'Swipe to look · two fingers to move · tap a seat to register'
+    : 'Drag to look · shift-drag to move · click a seat to register';
+  $('cue').textContent = (TOUCH ? 'Tap' : 'Click') + ' an empty seat to register';
   if (!PREVIEW) setInterval(refreshSeats, 12000);   // keep in sync with other guests
 })();
 
@@ -1264,7 +1387,7 @@ function frame() {
   if (intro < 1) {                       // slow settling push-in on load
     intro = Math.min(1, intro + .006);
     const e = 1 - Math.pow(1 - intro, 3);
-    orbit.r = 19 - 5.5 * e;
+    orbit.r = restingR() + 5.5 * (1 - e);   // settle at whatever this screen can show
     orbit.theta = .75 - .33 * e;
     applyCamera();
   }
@@ -1273,7 +1396,8 @@ function frame() {
     frontWall.userData.mats.forEach(m => { m.opacity = .12 + .88 * o; });
     frontWall.visible = o > .02;
   }
-  if (!dragging) setHover(pick());
+  if (!dragging && Date.now() > flashUntil) setHover(pick());
+  if (cueOn) pulseFreeSeats();
   renderer.render(scene, camera);
 }
 frame();
