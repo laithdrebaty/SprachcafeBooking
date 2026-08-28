@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Garden Gathering — host</title>
+<style>
+  :root{
+    --chalk:#F7F3E8; --paper:#FFFDF7; --shade:#22301F; --olive:#6E7A4B;
+    --ink:#2A2620; --mute:#6c6455; --line:rgba(42,38,32,.15); --warn:#8C3A2B;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;min-height:100vh;background:var(--chalk);color:var(--ink);
+    font-family:ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:14px;
+    -webkit-font-smoothing:antialiased;
+  }
+  h1,h2{font-family:Georgia,"Iowan Old Style",serif;font-weight:400;color:var(--shade);margin:0}
+  h1{font-size:27px;line-height:1.1}
+  h2{font-size:18px;margin-bottom:3px}
+  .eyebrow{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--olive);font-weight:600}
+  .wrap{max-width:940px;margin:0 auto;padding:26px 20px 70px}
+
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px}
+  .card{
+    background:var(--paper);border:1px solid var(--line);border-radius:2px;
+    padding:20px;margin-bottom:18px;
+  }
+  .card > p.hint{font-size:12.5px;color:var(--mute);margin:2px 0 16px}
+
+  label{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;
+        color:var(--olive);font-weight:600;margin:0 0 5px}
+  input,select{
+    width:100%;font:inherit;padding:9px 11px;border:1px solid rgba(42,38,32,.22);
+    border-radius:2px;background:#fff;color:var(--ink);
+  }
+  input:focus,select:focus{outline:2px solid var(--olive);outline-offset:-1px;border-color:transparent}
+  .field{margin-bottom:13px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  .grid .span{grid-column:1 / -1}
+
+  button{font:inherit;cursor:pointer;border-radius:2px;padding:9px 15px;border:1px solid transparent}
+  .go{background:var(--shade);color:#F2ECDD;font-weight:500}
+  .go:hover{background:#2E4029}
+  button[disabled]{opacity:.5;cursor:default}
+  .ghost{background:transparent;color:var(--mute);border-color:rgba(42,38,32,.22)}
+  .ghost:hover{background:rgba(42,38,32,.05)}
+  .danger{background:transparent;color:var(--warn);border-color:rgba(140,58,43,.35);padding:5px 10px;font-size:12.5px}
+  .danger:hover{background:rgba(140,58,43,.07)}
+
+  table{width:100%;border-collapse:collapse;margin-top:4px}
+  th{
+    text-align:left;font-size:10px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--olive);font-weight:600;padding:0 8px 7px 0;border-bottom:1px solid var(--line);
+  }
+  td{padding:9px 8px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  td.seat{font-variant-numeric:tabular-nums;color:var(--olive);font-weight:600;width:42px}
+  td.note{color:var(--mute);font-size:12.5px}
+  td.act{text-align:right;white-space:nowrap}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:baseline}
+  .m{background:#2E7DC0}.f{background:#E0709B}.x{background:#4E9A45}
+  .empty{color:var(--mute);padding:14px 0;font-size:13px}
+
+  .counts{display:flex;gap:26px;margin-bottom:16px}
+  .counts div span{display:block;font-family:Georgia,serif;font-size:26px;color:var(--shade);line-height:1.1}
+  .counts div small{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+
+  .msg{padding:9px 12px;border-radius:2px;font-size:13px;margin-bottom:14px;display:none}
+  .msg.on{display:block}
+  .msg.bad{background:rgba(140,58,43,.1);color:var(--warn)}
+  .msg.good{background:rgba(110,122,75,.14);color:#4A5330}
+
+  #gate{max-width:330px;margin:14vh auto;padding:0 20px}
+  #panel{display:none}
+  .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .row .grow{flex:1;min-width:140px}
+  footer{margin-top:26px;font-size:12px;color:var(--mute);text-align:center}
+  a{color:var(--olive)}
+  @media (max-width:620px){
+    .grid{grid-template-columns:1fr}
+    td.note,th.note{display:none}
+    header{flex-direction:column;align-items:flex-start}
+  }
+</style>
+</head>
+<body>
+
+<!-- ---------------------------------------------------------------- gate -->
+<div id="gate">
+  <p class="eyebrow">Garden Gathering</p>
+  <h1 style="margin-bottom:14px">Host sign in</h1>
+  <div class="msg bad" id="gateMsg"></div>
+  <div class="field">
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password">
+  </div>
+  <button class="go" id="signIn" style="width:100%">Sign in</button>
+  <footer><a href="/">Back to the garden</a></footer>
+</div>
+
+<!-- --------------------------------------------------------------- panel -->
+<div id="panel"><div class="wrap">
+  <header>
+    <div>
+      <p class="eyebrow">Host panel</p>
+      <h1 id="head">Garden Gathering</h1>
+    </div>
+    <div class="row">
+      <button class="ghost" id="csv">Download CSV</button>
+      <button class="ghost" id="out">Sign out</button>
+    </div>
+  </header>
+
+  <div class="msg" id="msg"></div>
+
+  <div class="card">
+    <div class="counts">
+      <div><span id="cTaken">0</span><small>taken</small></div>
+      <div><span id="cFree">0</span><small>still open</small></div>
+      <div><span id="cAll">0</span><small>seats total</small></div>
+    </div>
+    <h2>The invitation</h2>
+    <p class="hint">This is exactly what guests read on the card in the corner of the garden. Saved to the database — no restart needed.</p>
+    <div class="grid">
+      <div class="field span"><label for="fEyebrow">Line above the title</label><input id="fEyebrow" maxlength="40" placeholder="You are invited"></div>
+      <div class="field span"><label for="fTitle">Title</label><input id="fTitle" maxlength="60" placeholder="Garden Gathering"></div>
+      <div class="field"><label for="fWhen">When</label><input id="fWhen" maxlength="60" placeholder="Friday, 7:00 PM"></div>
+      <div class="field"><label for="fWhere">Where</label><input id="fWhere" maxlength="80" placeholder="The courtyard garden"></div>
+      <div class="field"><label for="fSeats">Seats in the courtyard</label><input id="fSeats" type="number" min="1" max="49"></div>
+    </div>
+    <button class="go" id="saveEvent">Save invitation</button>
+  </div>
+
+  <div class="card">
+    <h2>Guests</h2>
+    <p class="hint">Freeing a seat removes that guest and opens the seat again straight away.</p>
+    <table>
+      <thead><tr>
+        <th>Seat</th><th>Name</th><th>Contact</th><th class="note">Note</th><th>Registered</th><th></th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Seat someone yourself</h2>
+    <p class="hint">For anyone who tells you in person. Using a seat that's taken replaces whoever is in it.</p>
+    <div class="row">
+      <input id="aSeat" type="number" min="1" placeholder="Seat" style="width:80px">
+      <input id="aName" class="grow" maxlength="28" placeholder="Name">
+      <input id="aContact" class="grow" maxlength="60" placeholder="Phone or email">
+      <select id="aGender" style="width:auto"><option value="x">Rather not say</option><option value="m">Man</option><option value="f">Woman</option></select>
+      <button class="go" id="addGuest">Add</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Password</h2>
+    <p class="hint">Signing in lasts 8 hours, and restarting the server signs everyone out.</p>
+    <div class="grid">
+      <div class="field"><label for="pOld">Current</label><input id="pOld" type="password" autocomplete="current-password"></div>
+      <div class="field"><label for="pNew">New (6+ characters)</label><input id="pNew" type="password" autocomplete="new-password"></div>
+    </div>
+    <button class="go" id="savePw">Change password</button>
+  </div>
+
+  <footer><a href="/">Open the garden</a></footer>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function api(method, path, body) {
+  const r = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const text = await r.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch (e) {}
+  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  return data;
+}
+
+let flashTimer;
+function say(text, good) {
+  const m = $('msg');
+  m.textContent = text;
+  m.className = 'msg on ' + (good ? 'good' : 'bad');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => m.classList.remove('on'), 4000);
+}
+
+/* ------------------------------------------------------------- signing in */
+async function signIn() {
+  const btn = $('signIn'), err = $('gateMsg');
+  btn.disabled = true; btn.textContent = 'Checking…';
+  try {
+    await api('POST', '/api/admin/login', { password: $('pw').value });
+    err.classList.remove('on');
+    $('pw').value = '';
+    open();
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.add('on');
+  }
+  btn.disabled = false; btn.textContent = 'Sign in';
+}
+$('signIn').onclick = signIn;
+$('pw').addEventListener('keydown', e => { if (e.key === 'Enter') signIn(); });
+
+$('out').onclick = async () => {
+  await api('POST', '/api/admin/logout').catch(() => {});
+  location.reload();
+};
+
+/* ---------------------------------------------------------------- loading */
+let MAX = 49;
+
+async function open() {
+  $('gate').style.display = 'none';
+  $('panel').style.display = 'block';
+  await load();
+}
+
+async function load() {
+  const data = await api('GET', '/api/admin/overview');
+  const s = data.settings;
+  MAX = data.maxSeats;
+  $('head').textContent = s.title;
+  document.title = s.title + ' — host';
+  $('fEyebrow').value = s.eyebrow || '';
+  $('fTitle').value = s.title || '';
+  $('fWhen').value = s.when || '';
+  $('fWhere').value = s.where || '';
+  $('fSeats').value = s.seatCount;
+  $('fSeats').max = MAX;
+  $('aSeat').max = s.seatCount;
+
+  $('cTaken').textContent = data.guests.length;
+  $('cFree').textContent = Math.max(0, s.seatCount - data.guests.length);
+  $('cAll').textContent = s.seatCount;
+
+  const label = { m: 'Man', f: 'Woman', x: 'Rather not say' };
+  $('rows').innerHTML = data.guests.length
+    ? data.guests.map(g => `
+        <tr>
+          <td class="seat">${g.seatId}</td>
+          <td><span class="dot ${g.gender}" title="${label[g.gender] || ''}"></span>${esc(g.name)}</td>
+          <td>${esc(g.contact)}</td>
+          <td class="note">${esc(g.note || '')}</td>
+          <td class="note">${esc((g.registeredAt || '').replace('T', ' ').slice(0, 16))}</td>
+          <td class="act"><button class="danger" data-free="${g.seatId}">Free seat</button></td>
+        </tr>`).join('')
+    : '<tr><td colspan="6" class="empty">Nobody has taken a seat yet.</td></tr>';
+}
+
+$('rows').addEventListener('click', async e => {
+  const btn = e.target.closest('button[data-free]');
+  if (!btn) return;
+  const seat = btn.dataset.free;
+  if (!confirm(`Free seat ${seat}? The guest is removed and the seat opens up again.`)) return;
+  btn.disabled = true;
+  try { await api('DELETE', '/api/admin/seats/' + seat); say(`Seat ${seat} is open again.`, true); await load(); }
+  catch (err) { say(err.message); btn.disabled = false; }
+});
+
+/* ---------------------------------------------------------------- saving  */
+$('saveEvent').onclick = async () => {
+  const btn = $('saveEvent');
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    await api('PUT', '/api/admin/settings', {
+      eyebrow: $('fEyebrow').value,
+      title: $('fTitle').value,
+      when: $('fWhen').value,
+      where: $('fWhere').value,
+      seatCount: Number($('fSeats').value)
+    });
+    say('Saved. Guests see it when they next open the page.', true);
+    await load();
+  } catch (e) { say(e.message); }
+  btn.disabled = false; btn.textContent = 'Save invitation';
+};
+
+$('addGuest').onclick = async () => {
+  const seat = Number($('aSeat').value);
+  if (!seat) return say('Which seat?');
+  const btn = $('addGuest');
+  btn.disabled = true;
+  try {
+    await api('POST', '/api/admin/seats/' + seat, {
+      name: $('aName').value,
+      contact: $('aContact').value,
+      gender: $('aGender').value
+    });
+    $('aSeat').value = $('aName').value = $('aContact').value = '';
+    say(`Seat ${seat} filled.`, true);
+    await load();
+  } catch (e) { say(e.message); }
+  btn.disabled = false;
+};
+
+$('savePw').onclick = async () => {
+  const btn = $('savePw');
+  btn.disabled = true;
+  try {
+    await api('POST', '/api/admin/password', { current: $('pOld').value, next: $('pNew').value });
+    $('pOld').value = $('pNew').value = '';
+    say('Password changed.', true);
+  } catch (e) { say(e.message); }
+  btn.disabled = false;
+};
+
+$('csv').onclick = () => { location.href = '/api/export'; };
+
+/* already signed in? */
+api('GET', '/api/admin/session')
+  .then(r => { if (r.signedIn) open(); })
+  .catch(() => {});
+</script>
+</body>
+</html>

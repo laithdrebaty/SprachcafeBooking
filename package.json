@@ -1,0 +1,13 @@
+{
+  "name": "garden-gathering",
+  "version": "1.1.0",
+  "description": "A 3D courtyard where guests pick their own seat to register.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
