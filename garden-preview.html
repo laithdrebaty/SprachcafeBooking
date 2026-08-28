@@ -143,6 +143,15 @@
   .err{font-size:12.5px;color:#8C3A2B;margin:0 0 11px;display:none}
   .err.on{display:block}
 
+  /* ---- fee / office notice ---- */
+  .note{
+    background:#fff;border:1px solid rgba(42,38,32,.18);
+    border-left:3px solid var(--olive);border-radius:2px;
+    padding:12px 13px;margin:0 0 16px;
+    font-size:13px;line-height:1.55;color:#4a4438;
+  }
+  .note strong{color:var(--shade);font-weight:600;display:block;margin-bottom:3px}
+
   /* ---- toast ---- */
   .toast{
     position:absolute;left:50%;top:20px;transform:translate(-50%,-24px);
@@ -210,6 +219,23 @@
     <div class="row">
       <button class="no" id="cancel">Cancel</button>
       <button class="go" id="save">Take the seat</button>
+    </div>
+  </div>
+</div>
+
+<div class="scrim" id="doneScrim">
+  <div class="card">
+    <p class="eyebrow" id="doneSeat">Seat 1</p>
+    <h2>Your seat is held</h2>
+    <p class="sub" id="doneWho">The bench has your name on it.</p>
+    <p class="note">
+      <strong>One step left</strong>
+      This holds the seat, it does not complete your registration. Please come to
+      the office at the language institute and pay the registration fee to confirm
+      your place. Seats left unpaid may be given to someone else.
+    </p>
+    <div class="row">
+      <button class="go" id="doneOk">Got it</button>
     </div>
   </div>
 </div>
@@ -972,7 +998,17 @@ $('seg').addEventListener('click', e => {
 
 $('cancel').onclick = closeForm;
 $('scrim').onclick = e => { if (e.target === $('scrim')) closeForm(); };
-addEventListener('keydown', e => { if (e.key === 'Escape') closeForm(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') { closeForm(); closeDone(); } });
+
+/* Registration is only final once the fee is paid at the institute office. */
+function showDone(seatId, name) {
+  $('doneSeat').textContent = 'Seat ' + seatId;
+  $('doneWho').textContent = `Thank you, ${name.split(' ')[0]}. The bench has your name on it.`;
+  $('doneScrim').classList.add('on');
+}
+function closeDone() { $('doneScrim').classList.remove('on'); }
+$('doneOk').onclick = closeDone;
+$('doneScrim').onclick = e => { if (e.target === $('doneScrim')) closeDone(); };
 
 $('save').onclick = async () => {
   if (!chosen) return;
@@ -987,12 +1023,14 @@ $('save').onclick = async () => {
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
     await saveSeat(chosen.id, name, contact, note, gender);
+    const seatId = seatJustTaken(chosen);          // closeForm() clears `chosen`
     markTaken(chosen, name, gender);
     setHover(null);
     closeForm();
     $('nm').value = ''; $('ct').value = ''; $('nt').value = '';
-    toast(`Seat ${seatJustTaken(chosen)} is yours, ${name.split(' ')[0]}.`);
+    toast(`Seat ${seatId} is yours, ${name.split(' ')[0]}.`);
     updateTally();
+    showDone(seatId, name);
   } catch (e) {
     if (String(e.message).includes('taken')) {
       err.textContent = 'Someone just took that seat. Pick another one.';
